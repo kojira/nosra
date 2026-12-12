@@ -12,6 +12,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::store::Store;
 
+mod routing;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnState {
     Connecting,
@@ -88,6 +90,7 @@ pub struct RelayPool {
     /// one-shot filters waiting to be sent together (see `request_once`)
     batch: Arc<Mutex<Vec<String>>>,
     batch_seq: Arc<std::sync::atomic::AtomicU64>,
+    routes: routing::Routes,
 }
 
 /// Our event id -> relays that accepted it (bounded).
@@ -99,6 +102,7 @@ pub type Outbox = Arc<Mutex<BTreeMap<String, OutEntry>>>;
 /// One of our events and the relays that still have to accept it.
 pub struct OutEntry {
     pub msg: String,
+    metadata: Option<String>,
     /// relays (urls) that have not answered OK true / duplicate yet
     pub missing: std::collections::BTreeSet<String>,
     pub created: Instant,
@@ -119,6 +123,7 @@ impl RelayPool {
             on_change,
             pending: Arc::new(Mutex::new(BTreeMap::new())),
             next_query: std::sync::atomic::AtomicU64::new(1),
+            routes: routing::Routes::default(),
             outbox: Arc::new(Mutex::new(BTreeMap::new())),
             accepted: Arc::new(Mutex::new(Default::default())),
             batch: Arc::new(Mutex::new(vec![])),
@@ -389,24 +394,32 @@ impl RelayPool {
     }
 
     pub fn publish(&self, event_json: &str) -> Vec<String> {
+        self.publish_to(event_json, &self.urls().into_iter().collect(), None)
+    }
+
+    fn publish_to(&self, event_json: &str, targets: &std::collections::BTreeSet<String>, metadata: Option<&str>) -> Vec<String> {
         let msg = format!("[\"EVENT\",{event_json}]");
+        let relays = self.relays.lock().unwrap();
         if let Some(id) = serde_json::from_str::<serde_json::Value>(event_json).ok().and_then(|v| v.get("id")?.as_str().map(str::to_string)) {
-            // every relay we use must get it; relays that are down get it when they reconnect
-            let missing = self.relays.lock().unwrap().keys().cloned().collect();
+            // Reconnect must replay only to destinations selected for this event.
+            let missing = targets.clone();
             let mut ob = self.outbox.lock().unwrap();
             ob.retain(|_, e| e.created.elapsed() < OUTBOX_TTL && !e.missing.is_empty());
-            ob.insert(id, OutEntry { msg: msg.clone(), missing, created: Instant::now(), accepted_somewhere: false });
+            if !missing.is_empty() {
+                ob.insert(id, OutEntry { msg: msg.clone(), metadata: metadata.map(str::to_owned), missing, created: Instant::now(), accepted_somewhere: false });
+            }
         }
         let now = Instant::now();
-        let relays = self.relays.lock().unwrap();
         let mut sent = vec![];
-        for (url, h) in relays.iter() {
+        for url in targets {
+            let Some(h) = relays.get(url) else { continue };
             let st = h.status.lock().unwrap();
             if st.state != ConnState::Connected || st.backoff_until.is_some_and(|t| t > now) {
                 continue;
             }
             drop(st);
             if h.tx.send(Cmd::Send(msg.clone())).is_ok() {
+                if let Some(list) = metadata { let _ = h.tx.send(Cmd::Send(list.to_owned())); }
                 sent.push(url.clone());
             }
         }
@@ -593,7 +606,13 @@ async fn run_relay(url: String, mut rx: mpsc::UnboundedReceiver<Cmd>, status: Ar
                     .map(|(id, body)| format!("[\"REQ\",{},{body}]", json_str(id)))
                     .collect();
                 // send our events this relay has not accepted yet (posted while it was down)
-                reqs.extend(outbox.lock().unwrap().values().filter(|e| e.missing.contains(&url)).map(|e| e.msg.clone()));
+                {
+                    let ob = outbox.lock().unwrap();
+                    for entry in ob.values().filter(|e| e.missing.contains(&url)) {
+                        reqs.push(entry.msg.clone());
+                        if let Some(list) = &entry.metadata { reqs.push(list.clone()); }
+                    }
+                }
                 let mut ok = true;
                 for q in reqs {
                     if w.send(Message::text(q)).await.is_err() {

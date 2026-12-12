@@ -1497,6 +1497,27 @@ fn relay_list_edit_read_write() {
         assert!(tags.contains(&format!("[\"r\",\"{ua}\",\"read\"]")) && tags.contains(&format!("[\"r\",\"{ub}\",\"write\"]")), "{u}: {tags}");
         assert!(tags.contains("x-client"), "other tags kept");
     }
+    // Both relays are still connected for reading. Only B may receive public posts.
+    for _ in 0..40 {
+        if e.connected_relays() == 2 { break; }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(e.connected_relays(), 2);
+    let channel = "a1".repeat(32);
+    assert_eq!(e.post_note("writer only".into(), None).unwrap(), vec![ub.clone()]);
+    assert_eq!(e.post_message(channel, "writer chat".into(), None).unwrap(), vec![ub.clone()]);
+    for u in [&ub, &ua] {
+        let mut contents = String::new();
+        for _ in 0..20 {
+            let q = Command::new(nak()).args(["req", "-k", "1", "-k", "42", "-a", &me.public_key().to_hex(), u]).output().unwrap();
+            assert!(q.status.success());
+            contents = String::from_utf8(q.stdout).unwrap();
+            if u == &ua || (contents.contains("writer only") && contents.contains("writer chat")) { break; }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(contents.contains("writer only"), u == &ub);
+        assert_eq!(contents.contains("writer chat"), u == &ub);
+    }
 }
 
 #[test]

@@ -3368,7 +3368,7 @@ impl Engine {
                 let ev = b.finalize(keys)?;
                 let json = ev.as_json();
                 self.store.ingest_own_event(&json)?;
-                Ok(self.pool.publish(&json))
+                Ok(self.pool.publish_signed(&ev, &json))
             }
             Signer::Remote(r) => {
                 let unsigned = b.finalize_unsigned(r.user_pubkey());
@@ -3383,7 +3383,7 @@ impl Engine {
                         Ok(ev) => {
                             let json = ev.as_json();
                             let _ = store.ingest_own_event(&json);
-                            pool.publish(&json);
+                            pool.publish_signed(&ev, &json);
                             *me_err.lock().unwrap() = None;
                         }
                         Err(e) => *me_err.lock().unwrap() = Some(e),
@@ -3408,7 +3408,7 @@ impl Engine {
         };
         let json = ev.as_json();
         self.store.ingest_own_event(&json)?;
-        self.pool.publish(&json);
+        self.pool.publish_signed(&ev, &json);
         Ok(ev.id.to_hex())
     }
 
