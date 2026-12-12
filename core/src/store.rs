@@ -245,8 +245,7 @@ impl Store {
 
     /// NIP-65 relay list (kind 10002) of `pubkey`: (url, read, write).
     pub fn relay_list(&self, pubkey: &str) -> Option<Vec<(String, bool, bool)>> {
-        let f = format!("{{\"kinds\":[10002],\"authors\":[\"{pubkey}\"],\"limit\":1}}");
-        let n = self.query_json(&f, 1).ok()?.into_iter().last()?;
+        let n = self.relay_metadata(pubkey)?;
         Some(
             n.tags
                 .iter()
@@ -262,6 +261,11 @@ impl Store {
                 })
                 .collect(),
         )
+    }
+
+    pub(crate) fn relay_metadata(&self, pubkey: &str) -> Option<FeedNote> {
+        let f = format!("{{\"kinds\":[10002],\"authors\":[\"{pubkey}\"],\"limit\":1}}");
+        self.query_json(&f, 1).ok()?.into_iter().last().map(Into::into)
     }
 
     /// Check the public post kind and the NIP-70 marker without serializing each list row.
