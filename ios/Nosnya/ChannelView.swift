@@ -34,7 +34,7 @@ struct ChannelView: View {
     var body: some View {
         VStack(spacing: 0) {
             MessageList(
-                messages: messages, settings: settings, olderState: olderState, followsLatest: atLatest,
+                channelId: channelId, messages: messages, settings: settings, olderState: olderState, followsLatest: atLatest,
                 onReply: { replyTo = $0 },
                 onReact: { m in
                     let c = settings.defaultReaction
@@ -47,6 +47,7 @@ struct ChannelView: View {
                 onJumpLatest: jumpToLatest
             )
             // adult channels: images stay blurred until tapped
+            .id(channelId)
             .environment(\.blurImages, nsfw)
             composer
         }
@@ -318,6 +319,7 @@ struct MessageList: UIViewRepresentable {
     @Environment(\.openProfile) private var openProfile
     @Environment(\.blurImages) private var blurImages
     @Environment(\.openNote) private var openNote
+    let channelId: String
     let messages: [Message42]
     let settings: Settings
     let olderState: ChannelView.OlderState
@@ -331,7 +333,7 @@ struct MessageList: UIViewRepresentable {
     let onBottom: () -> Void
     let onJumpLatest: () -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator { Coordinator(channelId: channelId) }
 
     func makeUIView(context: Context) -> UIView {
         let container = KeepBottomContainer()
@@ -359,7 +361,7 @@ struct MessageList: UIViewRepresentable {
         let reg = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak co] cell, _, id in
             guard let co, let c = co.rows[id] else { return }
             cell.contentConfiguration = UIHostingConfiguration {
-                MessageRow(m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(c.message) })
+                MessageRow(channelId: co.channelId, m: c.message, showHeader: c.showHeader, settings: co.settings ?? Settings.shared, onReply: { [weak co] in co?.onReply?(c.message) })
                     .environment(\.blurImages, co.blurImages)
                     .environment(\.openProfile, co.openProfile)
                     .environment(\.openNote, co.openNote)
@@ -425,7 +427,7 @@ struct MessageList: UIViewRepresentable {
         co.onBottom = onBottom
         co.onJumpLatest = onJumpLatest
         co.openProfile = openProfile
-        co.openNote = openNote
+        co.openNote = openNote.quoting(to: .channel(channelId))
         co.blurImages = blurImages
         co.followsLatest = followsLatest
         // UIHostingConfiguration creates separate roots, outside the app locale environment.
@@ -497,6 +499,8 @@ struct MessageList: UIViewRepresentable {
     }
 
     final class Coordinator: NSObject, UICollectionViewDelegate {
+        let channelId: String
+        init(channelId: String) { self.channelId = channelId }
         struct Row { let message: Message42; let showHeader: Bool }
         weak var cv: UICollectionView?
         weak var jumpButton: UIButton?
@@ -517,7 +521,7 @@ struct MessageList: UIViewRepresentable {
         var onBottom: (() -> Void)?
         var onJumpLatest: (() -> Void)?
         var openProfile = OpenProfileAction { _ in }
-        var openNote = OpenNoteAction { _ in }
+        var openNote = OpenNoteAction { _, _ in }
         var blurImages = false
 
         func scrollViewDidScroll(_ sv: UIScrollView) {
@@ -548,11 +552,13 @@ struct MessageList: UIViewRepresentable {
 
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
             guard let ip = indexPaths.first, ip.item < ids.count, let row = rows[ids[ip.item]] else { return nil }
+            let quote = QuoteTarget(destination: .channel(channelId), noteId: row.message.id, author: row.message.author, preview: row.message.content)
             return UIContextMenuConfiguration(actionProvider: { _ in
                 UIMenu(children: [
                     UIAction(title: L("返信"), image: UIImage(systemName: "arrowshape.turn.up.left")) { [weak self] _ in self?.onReply?(row.message) },
                     UIAction(title: L("%@ でリアクション", Settings.shared.defaultReaction.label), image: UIImage(systemName: "heart")) { [weak self] _ in self?.onReact?(row.message) },
                     UIAction(title: L("絵文字を選んでリアクション"), image: UIImage(systemName: "face.smiling")) { [weak self] _ in self?.onPickReaction?(row.message) },
+                    UIAction(title: L("引用"), image: UIImage(systemName: "quote.bubble")) { _ in AppModel.shared?.quoteTarget = quote },
                     UIAction(title: L("コピー"), image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.string = row.message.content },
                 ] + BroadcastPost.actions(row.message.id) + (row.message.mine ? [
                     UIAction(title: L("このメッセージを消す"), image: UIImage(systemName: "trash"), attributes: .destructive) { _ in DeletePost.confirm(row.message.id) },
@@ -582,6 +588,7 @@ struct HistoryHeader: View {
 }
 
 struct MessageRow: View {
+    let channelId: String
     let m: Message42
     let showHeader: Bool
     let settings: Settings
@@ -631,7 +638,7 @@ struct MessageRow: View {
                 ReactionRow(reactions: m.reactions, noteId: m.id, author: m.pubkey)
                 HStack(spacing: 28) {
                     Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
-                    RepostButton(noteId: m.id, author: m.author, preview: m.content)
+                    RepostButton(destination: .channel(channelId), noteId: m.id, author: m.author, preview: m.content)
                     ReactionButtons(noteId: m.id, author: m.pubkey, reacted: m.reactions.contains { $0.mine })
                     if !m.mine && m.zappable { ZapButton(pubkey: m.pubkey, noteId: m.id, name: m.author) }
                     ModerationMenu(pubkey: m.pubkey, name: m.author, noteId: m.id, text: m.content)

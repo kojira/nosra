@@ -133,7 +133,7 @@ struct DisplaySettingsView: View {
                 }
             }
             Section("プレビュー") {
-                MessageRow(m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: L("文字の大きさはここで確かめられます"), segments: [.text(text: L("文字の大きさはここで確かめられます"))], replyTo: nil, replyPreview: nil, reactions: [], client: "nosnya", mine: false, zappable: false), showHeader: true, settings: settings)
+                MessageRow(channelId: "", m: Message42(id: "p", pubkey: "preview", author: "jack", picture: nil, createdAt: UInt64(Date().timeIntervalSince1970), content: L("文字の大きさはここで確かめられます"), segments: [.text(text: L("文字の大きさはここで確かめられます"))], replyTo: nil, replyPreview: nil, reactions: [], client: "nosnya", mine: false, zappable: false), showHeader: true, settings: settings)
             }
             Section {
                 Picker("", selection: $settings.feedNewestFirst) {

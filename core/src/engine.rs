@@ -2008,23 +2008,13 @@ impl Engine {
     /// Quote a note (NIP-18): kind 1 with `nostr:nevent…` at the end and a `q` tag.
     /// `notify`: also tag the original author (p), so it reaches their notifications.
     pub fn quote_note(&self, note_id: String, content: String, notify: bool) -> Result<Vec<String>, NosnyaError> {
-        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
-        let orig = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).ok_or_else(|| NosnyaError::Msg("元の投稿が見つかりません".into()))?;
-        let id = EventId::from_hex(&note_id).map_err(|e| NosnyaError::Msg(e.to_string()))?;
-        let author = PublicKey::from_hex(&orig.pubkey).map_err(|e| NosnyaError::Msg(e.to_string()))?;
-        let hint = self.hint_relay(&note_id);
-        let relays: Vec<RelayUrl> = std::iter::once(hint.clone()).chain(self.pool.urls()).filter_map(|u| RelayUrl::parse(&u).ok()).take(2).collect();
-        let nevent = Nip19Event::new(id).author(author).relays(relays).to_bech32().map_err(|e| NosnyaError::Msg(e.to_string()))?;
-        let text = content.trim_end();
-        let body = if text.is_empty() { format!("nostr:{nevent}") } else { format!("{text}\n\nnostr:{nevent}") };
-        // q tags (with relay hint and author) come from quote_tags(); p only when notifying
-        let mut tags = self.quote_tags(&body);
-        if notify {
-            tags.push(Tag::parse(["p", orig.pubkey.as_str()])?);
-        }
-        tags.extend(self.custom_emoji_tags(&body));
-        tags.extend(self.imeta_tags(&body));
-        self.finish(EventBuilder::new(Kind::TextNote, body), tags, &keys)
+        self.publish_quote(None, note_id, content, notify)
+    }
+
+    /// Destination is the open channel, never inferred from the quoted event.
+    pub fn quote_message(&self, channel_id: String, note_id: String, content: String, notify: bool) -> Result<Vec<String>, NosnyaError> {
+        let channel = EventId::from_hex(&channel_id).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        self.publish_quote(Some(channel), note_id, content, notify)
     }
 
     pub fn react_with(&self, note_id: String, author: String, content: String, emoji_url: Option<String>) -> Result<Vec<String>, NosnyaError> {
@@ -2926,6 +2916,33 @@ impl Engine {
     /// NIP-09: the author published a kind 5 naming this event.
     fn is_deleted(&self, id: &str, author: &str) -> bool {
         self.store.count(&serde_json::json!({"kinds": [5], "authors": [author], "#e": [id], "limit": 1}).to_string(), 1) > 0
+    }
+
+    fn publish_quote(&self, channel: Option<EventId>, note_id: String, content: String, notify: bool) -> Result<Vec<String>, NosnyaError> {
+        let keys = self.keys.lock().unwrap().clone().ok_or_else(|| NosnyaError::Msg("鍵を設定してください".into()))?;
+        let orig = self.store.feed(&serde_json::json!({"ids": [note_id]}), 1, None).ok().and_then(|v| v.into_iter().next()).ok_or_else(|| NosnyaError::Msg("元の投稿が見つかりません".into()))?;
+        let id = EventId::from_hex(&note_id).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let author = PublicKey::from_hex(&orig.pubkey).map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let hint = self.hint_relay(&note_id);
+        let relays: Vec<RelayUrl> = std::iter::once(hint.clone()).chain(self.pool.urls()).filter_map(|u| RelayUrl::parse(&u).ok()).take(2).collect();
+        let nevent = Nip19Event::new(id).author(author).relays(relays).to_bech32().map_err(|e| NosnyaError::Msg(e.to_string()))?;
+        let text = content.trim_end();
+        let body = if text.is_empty() { format!("nostr:{nevent}") } else { format!("{text}\n\nnostr:{nevent}") };
+        // q tags (with relay hint and author) come from quote_tags(); p only when notifying
+        let mut tags = self.quote_tags(&body);
+        if notify {
+            tags.push(Tag::parse(["p", orig.pubkey.as_str()])?);
+        }
+        tags.extend(self.custom_emoji_tags(&body));
+        tags.extend(self.imeta_tags(&body));
+        let kind = if let Some(channel) = channel {
+            let root = channel.to_hex();
+            tags.insert(0, Tag::parse(["e", &root, &self.hint_relay(&root), "root"])?);
+            Kind::ChannelMessage
+        } else {
+            Kind::TextNote
+        };
+        self.finish(EventBuilder::new(kind, body), tags, &keys)
     }
 
     /// A relay to name in tags for `id`: one we received it from, else our first relay.
@@ -4570,16 +4587,20 @@ mod quote_media_tests {
                 url: url.into(), mime: mime.into(), sha256: crate::blossom::sha256_hex(url.as_bytes()), size: 42,
             });
         }
-        let filter = serde_json::json!({"kinds": [1], "authors": [me.public_key().to_hex()]});
+        let channel = orig.id.to_hex();
         for (prefix, notify) in [("", false), ("comment\n", true)] {
             let body = format!("{prefix}{video}\n{photo}");
             e.quote_note(orig.id.to_hex(), body.clone(), notify).unwrap();
-            let rows = e.store.feed(&filter, 2, None).unwrap();
-            let note = rows.iter().find(|n| n.content.starts_with(&format!("{body}\n\nnostr:nevent1"))).unwrap();
-            assert!(note.tags.iter().any(|t| t[0] == "q" && t[1] == orig.id.to_hex()));
-            assert_eq!(note.tags.iter().any(|t| t[0] == "p" && t[1] == orig.pubkey.to_hex()), notify);
-            for (url, mime) in [(photo, "image/webp"), (video, "video/mp4")] {
-                assert!(note.tags.iter().any(|t| t[0] == "imeta" && t[1] == format!("url {url}") && t[2] == format!("m {mime}")));
+            e.quote_message(channel.clone(), orig.id.to_hex(), body.clone(), notify).unwrap();
+            let filter = serde_json::json!({"kinds": [1, 42], "authors": [me.public_key().to_hex()]});
+            let rows = e.store.feed(&filter, 4, None).unwrap();
+            for kind in [1, 42] {
+                let note = rows.iter().find(|n| n.kind == kind && n.content.starts_with(&format!("{body}\n\nnostr:nevent1"))).unwrap();
+                assert!(note.tags.iter().any(|t| t[0] == "q" && t[1] == orig.id.to_hex()));
+                assert_eq!(note.tags.iter().any(|t| t[0] == "p" && t[1] == orig.pubkey.to_hex()), notify);
+                for (url, mime) in [(photo, "image/webp"), (video, "video/mp4")] {
+                    assert!(note.tags.iter().any(|t| t[0] == "imeta" && t[1] == format!("url {url}") && t[2] == format!("m {mime}")));
+                }
             }
         }
     }

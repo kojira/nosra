@@ -1,6 +1,12 @@
 import SwiftUI
 
+enum QuoteDestination: Hashable {
+    case timeline
+    case channel(String)
+}
+
 struct QuoteTarget: Identifiable {
+    let destination: QuoteDestination
     let noteId: String
     let author: String
     let preview: String
@@ -9,6 +15,7 @@ struct QuoteTarget: Identifiable {
 
 /// 🔁: choose リポスト or 引用.
 struct RepostButton: View {
+    let destination: QuoteDestination
     let noteId: String
     let author: String
     let preview: String
@@ -18,7 +25,7 @@ struct RepostButton: View {
     var body: some View {
         Menu {
             Button { repost() } label: { Label("リポスト", systemImage: "arrow.2.squarepath") }
-            Button { model.quoteTarget = QuoteTarget(noteId: noteId, author: author, preview: preview) } label: {
+            Button { model.quoteTarget = QuoteTarget(destination: destination, noteId: noteId, author: author, preview: preview) } label: {
                 Label("引用", systemImage: "quote.bubble")
             }
         } label: {
@@ -94,7 +101,13 @@ struct QuoteSheet: View {
     private func send() {
         guard ready else { return }
         do {
-            _ = try model.engine.quoteNote(noteId: target.noteId, content: tray.compose(text), notify: settings.quoteNotify)
+            let content = tray.compose(text)
+            switch target.destination {
+            case .timeline:
+                _ = try model.engine.quoteNote(noteId: target.noteId, content: content, notify: settings.quoteNotify)
+            case .channel(let channelId):
+                _ = try model.engine.quoteMessage(channelId: channelId, noteId: target.noteId, content: content, notify: settings.quoteNotify)
+            }
             dismiss()
         } catch {
             self.error = error.message

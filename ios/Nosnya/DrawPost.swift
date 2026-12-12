@@ -378,12 +378,12 @@ struct DrawingRoute: Hashable {
 
 extension NavigationPath {
     /// push a note, or a drawing when the id is "draw:<pubkey>:<d>"
-    mutating func appendNote(_ id: String) {
+    mutating func appendNote(_ id: String, destination: QuoteDestination = .timeline) {
         if id.hasPrefix("draw:") {
             let parts = id.split(separator: ":", maxSplits: 2).map(String.init)
             if parts.count == 3 { append(DrawingRoute(pubkey: parts[1], identifier: parts[2])); return }
         }
-        append(NoteRoute(id: id))
+        append(NoteRoute(id: id, destination: destination))
     }
 }
 

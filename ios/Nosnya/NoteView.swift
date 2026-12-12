@@ -2,12 +2,16 @@ import SwiftUI
 
 /// Opens a single note from anywhere inside a tab's NavigationStack.
 struct OpenNoteAction {
-    let open: (String) -> Void
-    func callAsFunction(_ id: String) { open(id) }
+    var destination: QuoteDestination = .timeline
+    let open: (String, QuoteDestination) -> Void
+    func callAsFunction(_ id: String) { open(id, destination) }
+    func quoting(to destination: QuoteDestination) -> Self {
+        Self(destination: destination, open: open)
+    }
 }
 
 private struct OpenNoteKey: EnvironmentKey {
-    static let defaultValue = OpenNoteAction { _ in }
+    static let defaultValue = OpenNoteAction { _, _ in }
 }
 
 extension EnvironmentValues {
@@ -17,7 +21,7 @@ extension EnvironmentValues {
     }
 }
 
-struct NoteRoute: Hashable { let id: String }
+struct NoteRoute: Hashable { let id: String; var destination: QuoteDestination = .timeline }
 
 /// Single note: its parent above, the note itself, replies below, and a reply box.
 struct NoteView: View {
@@ -138,7 +142,7 @@ struct NoteView: View {
             ReactionRow(reactions: reactions, noteId: n.id, author: n.pubkey)
             HStack(spacing: 36) {
                 Button { focused = true } label: { Label("返信", systemImage: "arrowshape.turn.up.left") }
-                RepostButton(noteId: n.id, author: n.author, preview: n.content)
+                RepostButton(destination: openNote.destination, noteId: n.id, author: n.author, preview: n.content)
                 ReactionButtons(noteId: n.id, author: n.pubkey, reacted: reactions.contains { $0.mine })
                 if !n.mine && n.zappable { ZapButton(pubkey: n.pubkey, noteId: n.id, name: n.author) }
                 ModerationMenu(pubkey: n.pubkey, name: n.author, noteId: n.id, text: n.content)

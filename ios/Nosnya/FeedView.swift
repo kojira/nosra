@@ -516,7 +516,7 @@ struct FeedList: UIViewRepresentable {
         var onBottom: (() -> Void)?
         var onJumpLatest: (() -> Void)?
         var openProfile = OpenProfileAction { _ in }
-        var openNote = OpenNoteAction { _ in }
+        var openNote = OpenNoteAction { _, _ in }
 
         func collectionView(_ cv: UICollectionView, didSelectItemAt ip: IndexPath) {
             cv.deselectItem(at: ip, animated: true)
@@ -657,7 +657,7 @@ struct FeedRowView: View {
                     if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: o.id, author: o.pubkey) }
                     HStack(spacing: 28) {
                         Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
-                        RepostButton(noteId: o.id, author: o.author, preview: plain(o.segments))
+                        RepostButton(destination: .timeline, noteId: o.id, author: o.author, preview: plain(o.segments))
                         ReactionButtons(noteId: o.id, author: o.pubkey)
                         if o.zappable && o.pubkey != AppModel.shared?.engine.myPubkey() { ZapButton(pubkey: o.pubkey, noteId: o.id, name: o.author) }
                         ModerationMenu(pubkey: o.pubkey, name: o.author, noteId: o.id, text: plain(o.segments))
@@ -707,7 +707,7 @@ struct FeedRowView: View {
                     if settings.feedReactions { ReactionRow(reactions: r.reactions, noteId: r.id, author: r.pubkey) }
                     HStack(spacing: 28) {
                         Button(action: onReply) { Image(systemName: "arrowshape.turn.up.left") }
-                        RepostButton(noteId: r.id, author: r.author, preview: r.content)
+                        RepostButton(destination: .timeline, noteId: r.id, author: r.author, preview: r.content)
                         ReactionButtons(noteId: r.id, author: r.pubkey)
                         if !r.mine && r.zappable { ZapButton(pubkey: r.pubkey, noteId: r.id, name: r.author) }
                         ModerationMenu(pubkey: r.pubkey, name: r.author, noteId: r.id, text: r.content)
